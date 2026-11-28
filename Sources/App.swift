@@ -32,8 +32,8 @@ class App: NSObject, NSApplicationDelegate {
     let cutoffItem = NSMenuItem(title: "Sleep when battery below", action: nil, keyEquivalent: "")
     // While armed, disablesleep 1 makes Apple menu › Sleep do nothing.
     let sleepItem = NSMenuItem(title: "Sleep now", action: #selector(sleepNow), keyEquivalent: "")
-    // Off by default: the Mac doesn't lock behind the closed lid, so the title says so (the tooltip explains).
-    let virtualDisplayItem = NSMenuItem(title: "Virtual display when lid closed (no lock)", action: #selector(flipVirtualDisplay), keyEquivalent: "")
+    // Off by default. The title names the consequence; the virtual display that causes it is in the tooltip.
+    let virtualDisplayItem = NSMenuItem(title: "Don't lock while lid is closed", action: #selector(flipVirtualDisplay), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Launch at login", action: #selector(flipLogin), keyEquivalent: "")
     let watchdogItem = NSMenuItem(title: "Crash protection is off, fix…", action: #selector(openLoginItems), keyEquivalent: "")
     let updateItem = NSMenuItem(title: "", action: #selector(installLatest), keyEquivalent: "")
@@ -69,16 +69,17 @@ class App: NSObject, NSApplicationDelegate {
         cutoffItem.submenu = cutoffs
         updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
         uninstallItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        virtualDisplayItem.toolTip = "For agents that work from screenshots. While the lid is closed the Mac doesn't lock: " +
-            "whoever opens the lid gets an unlocked Mac."
-        // What changes the stay-awake or alerts about it stays on the first level; set-and-forget options go one level down.
+        virtualDisplayItem.toolTip = "For agents that work from screenshots: Decaffeinate adds a virtual display so they " +
+            "see a screen. Whoever opens the lid gets an unlocked Mac."
+        // What changes the stay-awake, alerts about it or is chosen per task stays on the first level; set-and-forget
+        // options go one level down. Not locking is per task, and its checkmark should be in sight while it's on.
         let settings = NSMenu()
-        [lowPowerItem, virtualDisplayItem, cutoffItem, loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
+        [lowPowerItem, cutoffItem, loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
         settings.addItem(.separator())
         [checkUpdatesItem, uninstallItem].forEach { $0.target = self; settings.addItem($0) }
         let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         settingsItem.submenu = settings
-        [watchdogItem, updateItem, noLidItem, sleepItem].forEach { $0.target = self; menu.addItem($0) }
+        [watchdogItem, updateItem, noLidItem, sleepItem, virtualDisplayItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q"))
