@@ -75,7 +75,7 @@ func probeWake() {
 func probeBrightness(_ path: String) -> String {
     guard let data = FileManager.default.contents(atPath: path), let rep = NSBitmapImageRep(data: data),
           rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return "no image" }
-    var sum = 0.0
+    var sum: CGFloat = 0
     for i in 0..<20 { for j in 0..<20 {
         let c = rep.colorAt(x: rep.pixelsWide * (2 * i + 1) / 40, y: rep.pixelsHigh * (2 * j + 1) / 40)
         sum += c?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
