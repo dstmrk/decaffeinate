@@ -237,9 +237,12 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // Saves the user's per-source Low Power setting (persisted, survives a crash) then turns it on everywhere.
+    // A save that a failed restore kept is the user's own setting: it stays, and Low Power still goes on.
     func lowPowerOn() {
-        guard let cur = powerModeSettings(), UserDefaults.standard.dictionary(forKey: savedPowerModeKey) == nil else { return }
-        UserDefaults.standard.set(cur.values, forKey: savedPowerModeKey)
+        guard let cur = powerModeSettings() else { return }
+        if UserDefaults.standard.dictionary(forKey: savedPowerModeKey) == nil {
+            UserDefaults.standard.set(cur.values, forKey: savedPowerModeKey)
+        }
         pmset("-a \(cur.key) 1")
     }
 

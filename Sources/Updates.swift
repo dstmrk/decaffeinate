@@ -59,16 +59,6 @@ func isOfferedUpdate(_ info: [String: Any]?, version: String) -> Bool {
     info?["CFBundleIdentifier"] as? String == updateBundleID && info?["CFBundleShortVersionString"] as? String == version
 }
 
-func succeeds(_ path: String, _ args: [String]) -> Bool {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: path)
-    p.arguments = args
-    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-    guard (try? p.run()) != nil else { return false }
-    p.waitUntilExit()
-    return p.terminationStatus == 0
-}
-
 // Downloads the offered release and unpacks it on the same volume as `app`, so the swap is a rename. The new app's
 // URL, or nil on any failure.
 func downloadUpdate(_ version: String, beside app: URL, _ done: @escaping (URL?) -> Void) {
