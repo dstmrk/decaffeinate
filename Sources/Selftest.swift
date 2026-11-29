@@ -220,6 +220,18 @@ func selftest() -> Never {
     precondition(run("/bin/echo", ["hi"]) == "hi\n")
     precondition(run("/bin/sh", ["-c", "head -c 200000 /dev/zero"]).utf8.count == 200_000) // more than a pipe buffer
     precondition(run("/nonexistent", []) == "")
+    precondition(succeeds("/usr/bin/true", []) && !succeeds("/usr/bin/false", []) && !succeeds("/nonexistent", []))
+    // restorePowerMode: one command per saved source, each tried even after a failure; only all of them
+    // succeeding lets the saved setting go. A refused sudo (rule missing) must not lose the user's setting.
+    var ran: [String] = []
+    precondition(restorePowerMode(["-b": 1, "-c": 0], key: "powermode", with: { ran.append($0); return true }))
+    precondition(ran == ["-b powermode 1", "-c powermode 0"])
+    ran = []
+    precondition(!restorePowerMode(["-b": 1, "-c": 2], key: "lowpowermode", with: { ran.append($0); return $0.hasPrefix("-c") }))
+    precondition(ran == ["-b lowpowermode 1", "-c lowpowermode 2"]) // -c still tried after -b failed
+    precondition(!restorePowerMode(["-b": 1, "-c": 0], key: "powermode", with: { $0.hasPrefix("-b") }))
+    precondition(restorePowerMode([:], key: "powermode", with: { _ in false })) // nothing saved: nothing to keep
+    precondition(ran.allSatisfy { pmsetCmds.contains($0) }) // what it runs is in the sudoers rule
     print("Self-test passed.")
     print("This Mac: lid \(hasLid ? "yes" : "no"), external display \(externalDisplayActive() ? "yes" : "no"), power setting \(powerModeSettings()?.key ?? "none"), " +
           "virtual display \(virtualDisplayClassesFound ? "available" : "unavailable"), " +

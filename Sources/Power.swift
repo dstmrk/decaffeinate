@@ -15,8 +15,20 @@ func run(_ path: String, _ args: [String]) -> String {
     return String(decoding: out, as: UTF8.self)
 }
 
-// Only the exact commands whitelisted in sudoers; -n never prompts.
-func pmset(_ cmd: String) { run("/usr/bin/sudo", ["-n", "/usr/bin/pmset"] + cmd.split(separator: " ").map(String.init)) }
+// Whether the command ran and exited 0. Its output is thrown away.
+func succeeds(_ path: String, _ args: [String]) -> Bool {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return false }
+    p.waitUntilExit()
+    return p.terminationStatus == 0
+}
+
+// Only the exact commands whitelisted in sudoers; -n never prompts. False if sudo refused it or pmset failed.
+@discardableResult
+func pmset(_ cmd: String) -> Bool { succeeds("/usr/bin/sudo", ["-n", "/usr/bin/pmset"] + cmd.split(separator: " ").map(String.init)) }
 
 // The power management root: it holds the lid state and posts its changes. Looked up once, kept for the app's lifetime.
 let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
@@ -101,11 +113,17 @@ let savedPowerModeKey = "savedPowerMode"
 // by this name: if the app died meanwhile (or quit), nothing else would put the closed Mac to sleep.
 let heldClosedKey = "heldClosed"
 
-// Puts back exactly what lowPowerOn() saved, per power source.
+// Runs one restore command per saved power source, every one even after a failure. True only if all succeeded:
+// otherwise the saved setting must be kept, so the next call or the watchdog tries again, as the watchdog does.
+func restorePowerMode(_ saved: [String: Int], key: String, with pmset: (String) -> Bool) -> Bool {
+    saved.sorted { $0.key < $1.key }.map { pmset("\($0.key) \(key) \($0.value)") }.allSatisfy { $0 }
+}
+
+// Puts back exactly what lowPowerOn() saved, per power source, and forgets it once that worked.
 func restorePowerMode() {
     guard let saved = UserDefaults.standard.dictionary(forKey: savedPowerModeKey) as? [String: Int],
-          let key = powerModeSettings()?.key else { return }
-    saved.forEach { pmset("\($0.key) \(key) \($0.value)") }
+          let key = powerModeSettings()?.key,
+          restorePowerMode(saved, key: key, with: { pmset($0) }) else { return }
     UserDefaults.standard.removeObject(forKey: savedPowerModeKey)
 }
 
