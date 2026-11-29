@@ -24,6 +24,10 @@ func selftest() -> Never {
     precondition(powerModeSettings("AC Power:\n powermode 2\n")! == ("powermode", ["-c": 2]))
     precondition(powerModeSettings("AC Power:\n sleep 1\n") == nil)
     precondition(pmsetCmds.contains("-b lowpowermode 1") && pmsetCmds.contains("-c powermode 2"))
+    // Least privilege: nothing runs -a with a level other than 1, so the rule doesn't grant it.
+    precondition(pmsetCmds.contains("-a powermode 1") && pmsetCmds.contains("-a lowpowermode 1"))
+    precondition(!pmsetCmds.contains("-a powermode 0") && !pmsetCmds.contains("-a lowpowermode 2"))
+    precondition(pmsetCmds.count == 16 && Set(pmsetCmds).count == 16)
     // countsAsExternal: only a real external display means desk mode; Decaffeinate's own virtual display must not disarm it.
     let monitor = DisplayIdentity(vendor: 0x10AC, product: 0xA0C4, serial: 0x4C4C)
     precondition(countsAsExternal(builtin: false, monitor))

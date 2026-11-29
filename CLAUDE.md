@@ -71,10 +71,12 @@ download that a click on Install starts.
   binary. Apple frameworks only: before writing a helper, check what
   Foundation/AppKit/IOKit already provide (never assume they can't do X).
 - **Least privilege.** The sudoers rule grants only the exact commands
-  in `pmsetCmds`. If `pmsetCmds` changes, **rename `sudoersPath`** so
-  existing installs are asked to reinstall the helper; the watchdog's
-  command must stay inside that whitelist (gate: the selftest reads the
-  bundled watchdog plist).
+  the app and the watchdog run, listed in `pmsetCmds`. If `pmsetCmds`
+  gains a command, **rename `sudoersPath`** so existing installs are
+  asked to reinstall the helper; a removed command needs no rename (the
+  old rule still covers the app, and a reinstall narrows it). The
+  watchdog's command must stay inside that whitelist (gate: the
+  selftest reads the bundled watchdog plist).
 
 ## Always-on rules
 
