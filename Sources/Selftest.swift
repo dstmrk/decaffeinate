@@ -155,6 +155,15 @@ func selftest() -> Never {
     // Every glyph decodes from its SVG (an SVG typo would silently fall back), and every fallback symbol exists.
     for (name, body) in glyphSVG { precondition(NSImage(data: glyphDocument(body)) != nil, "glyph \(name) doesn't decode") }
     for symbol in glyphFallback.values { precondition(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, symbol) }
+    // The lid-closed group in Settings (#57): each option only where it can act; without a lid none can,
+    // so the group and its separator go and Settings opens on Launch at login.
+    precondition(lidOptionsShown(hasLid: false, lowPowerMode: true, virtualDisplayClasses: true) == (false, false, false))
+    precondition(lidOptionsShown(hasLid: false, lowPowerMode: false, virtualDisplayClasses: false) == (false, false, false))
+    precondition(lidOptionsShown(hasLid: true, lowPowerMode: true, virtualDisplayClasses: true) == (true, true, true))
+    precondition(lidOptionsShown(hasLid: true, lowPowerMode: false, virtualDisplayClasses: true) == (true, false, true))
+    precondition(lidOptionsShown(hasLid: true, lowPowerMode: true, virtualDisplayClasses: false) == (false, true, true))
+    // An Intel MacBook without Low Power Mode on a macOS without the classes: the cutoff alone keeps the group.
+    precondition(lidOptionsShown(hasLid: true, lowPowerMode: false, virtualDisplayClasses: false) == (false, false, true))
     precondition(run("/bin/echo", ["hi"]) == "hi\n")
     precondition(run("/bin/sh", ["-c", "head -c 200000 /dev/zero"]).utf8.count == 200_000) // more than a pipe buffer
     precondition(run("/nonexistent", []) == "")
