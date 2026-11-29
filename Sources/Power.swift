@@ -75,6 +75,10 @@ func powerModeSettings(_ out: String = run("/usr/bin/pmset", ["-g", "custom"])) 
     return key.map { ($0, values) }
 }
 
+// The name this Mac gives Low Power Mode, nil without one. Read once: only a macOS update can change it, and that
+// restarts the Mac, so restoring a setting doesn't start a pmset just to learn the name.
+let powerModeKey = powerModeSettings()?.key
+
 // Safety cutoffs while the lid is closed. The battery limit is set from the menu (0 = never).
 let batteryCutoffs = [0, 5, 10, 15, 20, 30, 40, 50]
 let defaultMinBattery = 20
@@ -122,7 +126,7 @@ func restorePowerMode(_ saved: [String: Int], key: String, with pmset: (String) 
 // Puts back exactly what lowPowerOn() saved, per power source, and forgets it once that worked.
 func restorePowerMode() {
     guard let saved = UserDefaults.standard.dictionary(forKey: savedPowerModeKey) as? [String: Int],
-          let key = powerModeSettings()?.key,
+          let key = powerModeKey,
           restorePowerMode(saved, key: key, with: { pmset($0) }) else { return }
     UserDefaults.standard.removeObject(forKey: savedPowerModeKey)
 }

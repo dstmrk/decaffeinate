@@ -23,6 +23,7 @@ func selftest() -> Never {
     precondition(powerModeSettings(custom)! == ("lowpowermode", ["-b": 1, "-c": 0]))
     precondition(powerModeSettings("AC Power:\n powermode 2\n")! == ("powermode", ["-c": 2]))
     precondition(powerModeSettings("AC Power:\n sleep 1\n") == nil)
+    precondition(powerModeKey == powerModeSettings()?.key) // the name read once is this Mac's
     precondition(pmsetCmds.contains("-b lowpowermode 1") && pmsetCmds.contains("-c powermode 2"))
     // Least privilege: nothing runs -a with a level other than 1, so the rule doesn't grant it.
     precondition(pmsetCmds.contains("-a powermode 1") && pmsetCmds.contains("-a lowpowermode 1"))
@@ -234,7 +235,7 @@ func selftest() -> Never {
     precondition(restorePowerMode([:], key: "powermode", with: { _ in false })) // nothing saved: nothing to keep
     precondition(ran.allSatisfy { pmsetCmds.contains($0) }) // what it runs is in the sudoers rule
     print("Self-test passed.")
-    print("This Mac: lid \(hasLid ? "yes" : "no"), external display \(externalDisplayActive() ? "yes" : "no"), power setting \(powerModeSettings()?.key ?? "none"), " +
+    print("This Mac: lid \(hasLid ? "yes" : "no"), external display \(externalDisplayActive() ? "yes" : "no"), power setting \(powerModeKey ?? "none"), " +
           "virtual display \(virtualDisplayClassesFound ? "available" : "unavailable"), " +
           "battery \(batteryPercent().map { "\($0)%" } ?? "on AC")")
     exit(0)

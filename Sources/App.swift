@@ -92,7 +92,6 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var holdingClosed: Bool {
         isHoldingClosed(armed: armed, closed: wasClosed, desk: deskMode)
     }
-    let powerKey = powerModeSettings()?.key
 
     func applicationDidFinishLaunching(_ n: Notification) {
         // Without the sudoers rule every pmset call fails silently, so on a Mac with a lid there's nothing to run.
@@ -310,7 +309,7 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func refreshUI() {
         noLidItem.isHidden = hasLid
-        let lidShown = lidOptionsShown(hasLid: hasLid, lowPowerMode: powerKey != nil, virtualDisplayClasses: virtualDisplayClassesFound)
+        let lidShown = lidOptionsShown(hasLid: hasLid, lowPowerMode: powerModeKey != nil, virtualDisplayClasses: virtualDisplayClassesFound)
         virtualDisplayItem.isHidden = !lidShown.virtualDisplay
         lowPowerItem.isHidden = !lidShown.lowPower
         cutoffItem.isHidden = !lidShown.cutoff
