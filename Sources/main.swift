@@ -6,8 +6,6 @@ import Cocoa
 // Logging out, switching users or quitting restores normal lid-close sleep. A locked screen doesn't.
 
 if CommandLine.arguments.contains("--selftest") { selftest() }
-// PROBE (#49, temporary): see Probe.swift.
-if let i = CommandLine.arguments.firstIndex(of: "--probe-screenlock") { probeScreenlock(Array(CommandLine.arguments[(i + 1)...])) }
 
 let app = NSApplication.shared
 let delegate = App()
