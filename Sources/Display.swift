@@ -5,6 +5,9 @@ import IOKit.pwr_mgt
 // shut and no external display, macOS has no active display and every screenshot is empty. An assertion keeps it
 // from sleeping, which also keeps the screen from locking. Both die with the process, so a crash needs no handling.
 // The assertion is what costs power (#42): about 2.3 W on a MacBook Air, the same with or without the display.
+// It has to hold the whole time the lid is closed (#49): once the display sleeps with the lid closed, nothing brings
+// it back (declared user activity, IORequestIdle, synthetic input, a new virtual display), so waking it only when
+// an agent needs it, or just before the lock delay runs out, can't work.
 
 // The numbers a display reports for itself (from its EDID, or set by whoever created a virtual one).
 struct DisplayIdentity: Equatable { let vendor, product, serial: UInt32 }

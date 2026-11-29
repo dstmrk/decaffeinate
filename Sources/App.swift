@@ -339,7 +339,7 @@ class App: NSObject, NSApplicationDelegate {
 
     @objc func checkUpdatesNow() { checkForUpdate(manual: true) }
 
-    @objc func openReleases() { NSWorkspace.shared.open(releasesPage) }
+    func openReleases() { NSWorkspace.shared.open(releasesPage) }
 
     @objc func flipDailyUpdates() {
         UserDefaults.standard.set(!dailyUpdates, forKey: "dailyUpdates")

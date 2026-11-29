@@ -1,15 +1,18 @@
 import Foundation
 import ServiceManagement
 
-// Rename this file whenever pmsetCmds changes, so existing installs are asked to reinstall the helper.
+// Rename this file whenever pmsetCmds gains a command, so existing installs are asked to reinstall the helper.
 let sudoersPath = "/etc/sudoers.d/decaffeinate"
 // Background check that turns lid-close sleep back on if Decaffeinate isn't running (after a crash
 // or force quit), so the Mac never stays awake unattended. Bundled in Contents/Library/LaunchAgents.
 let watchdog = SMAppService.agent(plistName: "io.github.dstmrk.decaffeinate.watchdog.plist")
 
-// macOS 14+/newer models name the setting "powermode"; older ones "lowpowermode". -b/-c restore per power source.
-let pmsetCmds = ["-a disablesleep 0", "-a disablesleep 1"] +
-    ["powermode", "lowpowermode"].flatMap { k in ["-a", "-b", "-c"].flatMap { f in (0...2).map { "\(f) \(k) \($0)" } } }
+// Exactly what the app and the watchdog run. macOS 14+/newer models name the setting "powermode", older ones
+// "lowpowermode": lowPowerOn() turns it on everywhere (-a ... 1), restorePowerMode() puts back each power source's
+// saved level (-b/-c, any level pmset reports).
+let pmsetCmds = ["-a disablesleep 0", "-a disablesleep 1"] + ["powermode", "lowpowermode"].flatMap { k in
+    ["-a \(k) 1"] + ["-b", "-c"].flatMap { f in (0...2).map { "\(f) \(k) \($0)" } }
+}
 
 // The watchdog is only registered on Macs with a lid. When it isn't running, a crash with the lid closed
 // leaves the Mac awake until Decaffeinate is opened again.
