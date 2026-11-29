@@ -1,4 +1,5 @@
 import Cocoa
+import IOKit
 import IOKit.pwr_mgt
 
 // PROBE (#49, temporary: the PR that acts on its results removes this file and its line in main.swift).
@@ -7,10 +8,14 @@ import IOKit.pwr_mgt
 //
 //   Decaffeinate --probe-screenlock status                 the lock delay, read the way the app would read it
 //   Decaffeinate --probe-screenlock idle <min>             virtual display, no assertion: when does the Mac lock?
-//   Decaffeinate --probe-screenlock wake <sec> <min> [at]  the same, waking the display every <sec> seconds;
-//                                                          with <at>, screenshots at minute <at> (see shoot())
+//   Decaffeinate --probe-screenlock wake <sec> <min> <how> [at]
+//                                  the same, waking the display every <sec> seconds the way <how> says (ProbeWake);
+//                                  with <at>, screenshots at minute <at> (see probeShoot())
 //
 // idle and wake create the display, wait for the lid to close, put the displays to sleep and log every 10 s.
+// LOCKED is CGSSessionScreenIsLocked: it turns on as soon as the display sleeps, and the lock delay only decides
+// whether unlocking then needs the password (first run, #49). A wake that really lights the display within the
+// delay turns it back off, so "unlocked" during a wake is the sign that the wake worked.
 func probeScreenlock(_ args: [String]) -> Never {
     let mode = args.first ?? "status"
     let num = { (i: Int) -> Double? in args.count > i ? Double(args[i]) : nil }
@@ -19,10 +24,11 @@ func probeScreenlock(_ args: [String]) -> Never {
         probeStatus()
     case "idle":
         guard let minutes = num(1) else { probeUsage() }
-        probeRun(minutes: minutes, wakeEvery: nil, shootAt: nil)
+        probeRun(minutes: minutes, wake: nil, shootAt: nil)
     case "wake":
-        guard let every = num(1), let minutes = num(2), every >= 10 else { probeUsage() }
-        probeRun(minutes: minutes, wakeEvery: every, shootAt: num(3))
+        guard let every = num(1), let minutes = num(2), every >= 10, args.count > 3, let how = ProbeWake(rawValue: args[3])
+        else { probeUsage() }
+        probeRun(minutes: minutes, wake: (every, how), shootAt: num(4))
     default:
         probeUsage()
     }
@@ -30,7 +36,7 @@ func probeScreenlock(_ args: [String]) -> Never {
 }
 
 func probeUsage() -> Never {
-    print("usage: --probe-screenlock status | idle <min> | wake <sec ≥ 10> <min> [shoot-at-min]")
+    print("usage: --probe-screenlock status | idle <min> | wake <sec ≥ 10> <min> activity|wrangler|mouse [shoot-at-min]")
     exit(2)
 }
 
@@ -60,14 +66,44 @@ func probeLog(_ start: Date, _ display: CGVirtualDisplay, _ note: String = "") {
     fflush(stdout)
 }
 
-// What the app would do: declare user activity, hold it a moment, release it and send the displays back to sleep.
-func probeWake() {
-    var id = IOPMAssertionID(0)
-    guard IOPMAssertionDeclareUserActivity("Decaffeinate probe (#49)" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess else {
-        print("IOPMAssertionDeclareUserActivity failed"); return
+// The ways to light the display that the probe compares. The first run showed that declared user activity doesn't:
+// the flag stayed LOCKED through every wake and the Mac asked for the password at minute 13.
+//   activity  IOPMAssertionDeclareUserActivity, the control
+//   wrangler  IORequestIdle = false on IODisplayWrangler: ask IOKit to wake the display (may not exist, or need root)
+//   mouse     a synthetic 1-pixel mouse move: the app would need Accessibility for it, so only a reference
+enum ProbeWake: String { case activity, wrangler, mouse }
+
+func probeMouseMove() {
+    let here = CGEvent(source: nil)?.location ?? .zero
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: here.x + 1, y: here.y),
+            mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+
+// Wake, log 1 s in and 3 s in (while the wake still holds), then send the displays back to sleep.
+func probeWake(_ how: ProbeWake, _ start: Date, _ display: CGVirtualDisplay) {
+    var id = IOPMAssertionID(0), held = false, result = "ok"
+    switch how {
+    case .activity:
+        held = IOPMAssertionDeclareUserActivity("Decaffeinate probe (#49)" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess
+        if !held { result = "IOPMAssertionDeclareUserActivity failed" }
+    case .wrangler:
+        let wrangler = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IODisplayWrangler"))
+        if wrangler == 0 {
+            result = "no IODisplayWrangler on this Mac"
+        } else {
+            let r = IORegistryEntrySetCFProperty(wrangler, "IORequestIdle" as CFString, kCFBooleanFalse)
+            if r != KERN_SUCCESS { result = String(format: "IORequestIdle refused: 0x%x", r) }
+            IOObjectRelease(wrangler)
+        }
+    case .mouse:
+        probeMouseMove()
     }
-    RunLoop.main.run(until: Date() + 3)
-    IOPMAssertionRelease(id)
+    probeLog(start, display, "\(how.rawValue) wake: \(result)")
+    RunLoop.main.run(until: Date() + 1)
+    probeLog(start, display, "1 s in")
+    RunLoop.main.run(until: Date() + 2)
+    probeLog(start, display, "3 s in")
+    if held { IOPMAssertionRelease(id) }
     run("/usr/bin/pmset", ["displaysleepnow"])
 }
 
@@ -94,16 +130,14 @@ func probeShoot(_ label: String, _ start: Date, _ display: CGVirtualDisplay) {
         probeLog(start, display, "\(path): \(probeBrightness(path))")
     }
     shot("before")
-    let here = CGEvent(source: nil)?.location ?? .zero
-    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: here.x + 1, y: here.y),
-            mouseButton: .left)?.post(tap: .cghidEventTap)
+    probeMouseMove()
     RunLoop.main.run(until: Date() + 1)
     shot("after-1s")
     RunLoop.main.run(until: Date() + 2)
     shot("after-3s")
 }
 
-func probeRun(minutes: Double, wakeEvery: Double?, shootAt: Double?) {
+func probeRun(minutes: Double, wake: (every: Double, how: ProbeWake)?, shootAt: Double?) {
     guard virtualDisplayClassesFound, let display = makeVirtualDisplay() else { print("no virtual display on this Mac"); return }
     // Keeps the probe's timers on time while the lid is closed (no App Nap); it doesn't keep the display awake.
     let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "probe #49")
@@ -118,9 +152,8 @@ func probeRun(minutes: Double, wakeEvery: Double?, shootAt: Double?) {
     probeLog(start, display, "displaysleepnow")
     while Date().timeIntervalSince(start) < minutes * 60 {
         RunLoop.main.run(until: Date() + 1)
-        if let every = wakeEvery, Date().timeIntervalSince(lastWake) >= every {
-            probeWake(); lastWake = Date()
-            probeLog(start, display, "woke the display for 3 s")
+        if let wake, Date().timeIntervalSince(lastWake) >= wake.every {
+            probeWake(wake.how, start, display); lastWake = Date()
         }
         if let at = shootAt, !shot, Date().timeIntervalSince(start) >= at * 60 {
             probeShoot("minute-\(Int(at))", start, display); shot = true
