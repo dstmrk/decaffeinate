@@ -34,6 +34,10 @@ func isArmed(sessionActive: Bool, hasLid: Bool, sentToSleep: Bool) -> Bool {
     sessionActive && hasLid && !sentToSleep
 }
 
+// Whether Decaffeinate alone is keeping a closed Mac awake: armed, lid shut, no external display in use. Only then
+// do a safety cutoff and the last job done send it to sleep, the virtual display come up and the watchdog's flag hold.
+func isHoldingClosed(armed: Bool, closed: Bool, desk: Bool) -> Bool { armed && closed && !desk }
+
 // True when an external display is in use. With the lid closed that's a normal desk setup
 // (clamshell mode), so Decaffeinate leaves the displays and power mode alone. Its own virtual display doesn't count.
 func externalDisplayActive() -> Bool {
