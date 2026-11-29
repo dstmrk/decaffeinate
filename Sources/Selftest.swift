@@ -149,6 +149,10 @@ func selftest() -> Never {
     let wdShell = (wd?["ProgramArguments"] as? [String])?.last ?? ""
     precondition(sudoPmsetArgs(in: wdShell) == ["-a disablesleep 0", "$f $k $v"],
                  "watchdog plist missing from the bundle, or its sudo pmset commands changed")
+    // ...and it counts only this user's app: another user's, open in a background session, would keep it from
+    // restoring sleep after this user's app crashed with the lid closed.
+    precondition(wdShell.hasPrefix("/usr/bin/pgrep -qx -U \"$(/usr/bin/id -u)\" Decaffeinate && exit 0\n"),
+                 "watchdog: the running-app check must be limited to this user")
     // $f $k $v: each power source the app saves, either Low Power Mode name, any level pmset reports.
     let wdPowerCmds = ["-b", "-c"].flatMap { f in ["powermode", "lowpowermode"].flatMap { k in (0...2).map { "\(f) \(k) \($0)" } } }
     precondition((["-a disablesleep 0"] + wdPowerCmds).allSatisfy { pmsetCmds.contains($0) })
