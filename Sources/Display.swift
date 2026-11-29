@@ -28,25 +28,26 @@ let virtualDisplayRefreshRate = 30.0
 let virtualDisplayClassesFound = ["CGVirtualDisplay", "CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings", "CGVirtualDisplayMode"]
     .allSatisfy { NSClassFromString($0) != nil }
 
-var virtualDisplay: CGVirtualDisplay?
-var displayAssertion: IOPMAssertionID?
+// The display and the assertion that keeps it awake: both or neither. A display without its assertion sleeps and the
+// screen locks, the one thing the option is for; and since it counts as shown, nothing would try again until the lid opens.
+var virtualDisplay: (display: CGVirtualDisplay, assertion: IOPMAssertionID)?
 
-// Idempotent: the app calls it on every state change, restore() with false.
+// Idempotent: the app calls it on every state change, restore() with false. After a refusal the next call tries again.
 func setVirtualDisplay(_ on: Bool) {
     if !on {
+        if let a = virtualDisplay?.assertion { IOPMAssertionRelease(a) }
         virtualDisplay = nil
-        if let a = displayAssertion { IOPMAssertionRelease(a) }
-        displayAssertion = nil
         return
     }
     guard virtualDisplayClassesFound, virtualDisplay == nil else { return }
     guard let display = makeVirtualDisplay() else { NSLog("Decaffeinate: macOS refused the virtual display"); return }
-    virtualDisplay = display
     var a = IOPMAssertionID(0)
-    if IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                   "Decaffeinate: virtual display with the lid closed" as CFString, &a) == kIOReturnSuccess {
-        displayAssertion = a
+    guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                      "Decaffeinate: virtual display with the lid closed" as CFString, &a) == kIOReturnSuccess else {
+        NSLog("Decaffeinate: macOS refused the display sleep assertion") // display goes away with this scope
+        return
     }
+    virtualDisplay = (display, a)
 }
 
 func makeVirtualDisplay() -> CGVirtualDisplay? {
