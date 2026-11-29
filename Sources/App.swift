@@ -4,23 +4,42 @@ import IOKit.ps
 import ServiceManagement
 
 // Menu bar template glyphs: Lucide "coffee" (ISC, see LICENSE) on its 24-unit grid, drawn at 18 pt so the
-// 2-unit stroke lands at 1.5 pt. Filled steaming cup = on, empty outline cup = off.
-// macOS tints templates for light and dark menu bars.
+// 2-unit stroke lands at 1.5 pt. Filled steaming cup = on, empty outline cup = off, and an open padlock cut out of
+// the filled cup = on and the Mac won't lock with the lid closed (#56). macOS tints templates for light and dark menu bars.
 let lucideStroke = "fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'"
 let cupOutline = "<path d='M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1' \(lucideStroke)/>"
-let cupFill = "<path d='M4 8h12a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z' fill='black'/>"
+let cupInside = "M4 8h12a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"
+let cupFill = "<path d='\(cupInside)' fill='black'/>"
+// The cup fill with two holes, the padlock's body and its open shackle: even-odd, no <mask>, so any SVG decoder draws it.
+let cupFillUnlocked = "<path fill-rule='evenodd' d='\(cupInside)" +
+    "M8 13.5h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" +
+    "M8 13.5V12a2.3 2.3 0 0 1 4.29-1.15L11.08 11.55A0.9 0.9 0 0 0 9.4 12v1.5z' fill='black'/>"
 let steam = "<path d='M6 2v2M10 2v2M14 2v2' \(lucideStroke)/>"
 let glyphSVG = [
     "active": cupFill + cupOutline + steam,
+    "unlocked": cupFillUnlocked + cupOutline + steam,
     "disabled": cupOutline,
 ]
-let glyphs: [String: NSImage] = glyphSVG.mapValues { body in
-    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='18' height='18'>\(body)</svg>"
-    // SF Symbol fallback in case this macOS can't decode SVG into NSImage.
-    let img = NSImage(data: Data(svg.utf8)) ?? NSImage(systemSymbolName: "cup.and.saucer", accessibilityDescription: nil)!
+func glyphDocument(_ body: String) -> Data {
+    Data("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='18' height='18'>\(body)</svg>".utf8)
+}
+// SF Symbol fallbacks in case this macOS can't decode SVG into NSImage, one per state so the padlock still shows.
+let glyphFallback = ["active": "cup.and.saucer.fill", "unlocked": "lock.open.fill", "disabled": "cup.and.saucer"]
+let glyphs: [String: NSImage] = Dictionary(uniqueKeysWithValues: glyphSVG.map { name, body -> (String, NSImage) in
+    let img = NSImage(data: glyphDocument(body)) ?? NSImage(systemSymbolName: glyphFallback[name]!, accessibilityDescription: nil)!
     img.size = NSSize(width: 18, height: 18)
     img.isTemplate = true
-    return img
+    return (name, img)
+})
+
+// Not armed, the lid closing sleeps the Mac whatever the option says. Armed, the padlock follows the option even in a
+// desk setup, where it does nothing yet: unplug the external display with the lid shut and the Mac stays unlocked.
+func glyphName(armed: Bool, noLock: Bool) -> String { !armed ? "disabled" : noLock ? "unlocked" : "active" }
+
+// The lid-closed options Settings shows: each only where it can act. Without a lid nothing is ever checked or armed.
+func lidOptionsShown(hasLid: Bool, lowPowerMode: Bool, virtualDisplayClasses: Bool)
+    -> (virtualDisplay: Bool, lowPower: Bool, cutoff: Bool) {
+    (hasLid && virtualDisplayClasses, hasLid && lowPowerMode, hasLid)
 }
 
 class App: NSObject, NSApplicationDelegate {
@@ -41,6 +60,9 @@ class App: NSObject, NSApplicationDelegate {
     let updateItem = NSMenuItem(title: "", action: #selector(installLatest), keyEquivalent: "")
     let dailyUpdatesItem = NSMenuItem(title: "Check for updates daily", action: #selector(flipDailyUpdates), keyEquivalent: "")
     let checkUpdatesItem = NSMenuItem(title: "Check for updates…", action: #selector(checkUpdatesNow), keyEquivalent: "")
+    // Keeps an alert from reading as part of Sleep now; hidden while there is no alert.
+    let alertsSeparator = NSMenuItem.separator()
+    let lidSeparator = NSMenuItem.separator() // ends the lid-closed group in Settings; hidden with the group
     var dailyUpdates: Bool { UserDefaults.standard.bool(forKey: "dailyUpdates") } // opt-in: off means no network requests
     var latestVersion: String? // set when a check found a newer release
     var updating = false // downloading it
@@ -80,15 +102,19 @@ class App: NSObject, NSApplicationDelegate {
         jobsItem.toolTip = "Agents and scripts open a job with decaffeinate://start?id=… and close it with " +
             "decaffeinate://done?id=…. With the lid closed, the Mac sleeps when the last one is done. " +
             "Quit Decaffeinate to forget them."
-        // What changes the stay-awake, alerts about it or is chosen per task stays on the first level; set-and-forget
-        // options go one level down. Not locking is per task, and its checkmark should be in sight while it's on.
+        // The first level holds alerts, status lines and the one action, Sleep now; every option lives in Settings:
+        // first what happens while the lid is closed, then how the app behaves, then the one-off actions.
         let settings = NSMenu()
-        [lowPowerItem, cutoffItem, loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
+        [virtualDisplayItem, lowPowerItem, cutoffItem].forEach { $0.target = self; settings.addItem($0) }
+        settings.addItem(lidSeparator)
+        [loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
         settings.addItem(.separator())
         [checkUpdatesItem, uninstallItem].forEach { $0.target = self; settings.addItem($0) }
         let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         settingsItem.submenu = settings
-        [watchdogItem, updateItem, noLidItem, jobsItem, sleepItem, virtualDisplayItem].forEach { $0.target = self; menu.addItem($0) }
+        [watchdogItem, updateItem].forEach { $0.target = self; menu.addItem($0) }
+        menu.addItem(alertsSeparator)
+        [noLidItem, jobsItem, sleepItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q"))
@@ -265,16 +291,19 @@ class App: NSObject, NSApplicationDelegate {
 
     func refreshUI() {
         noLidItem.isHidden = hasLid
-        lowPowerItem.isHidden = powerKey == nil || !hasLid
-        item.button?.image = glyphs[armed ? "active" : "disabled"]
-        item.button?.setAccessibilityLabel(armed ? "Decaffeinate: on" : "Decaffeinate: off")
+        let lidShown = lidOptionsShown(hasLid: hasLid, lowPowerMode: powerKey != nil, virtualDisplayClasses: virtualDisplayClassesFound)
+        virtualDisplayItem.isHidden = !lidShown.virtualDisplay
+        lowPowerItem.isHidden = !lidShown.lowPower
+        cutoffItem.isHidden = !lidShown.cutoff
+        lidSeparator.isHidden = !(lidShown.virtualDisplay || lidShown.lowPower || lidShown.cutoff)
+        item.button?.image = glyphs[glyphName(armed: armed, noLock: virtualDisplayOn)]
+        item.button?.setAccessibilityLabel(!armed ? "Decaffeinate: off" : virtualDisplayOn ? "Decaffeinate: on, no lock" : "Decaffeinate: on")
         item.button?.toolTip = !armed ? "Lid close: sleep"
             : deskMode ? "Lid closed with an external display: normal desk use"
             : virtualDisplayOn ? "Lid close: stay awake, low power, virtual display, no lock"
             : "Lid close: stay awake, low power, screen off"
         lowPowerItem.state = lowPower ? .on : .off
         virtualDisplayItem.state = virtualDisplayOn ? .on : .off
-        virtualDisplayItem.isHidden = !hasLid || !virtualDisplayClassesFound
         cutoffItem.title = "Sleep when battery below: \(cutoffTitle(minBatteryPercent))"
         cutoffItem.submenu?.items.forEach { $0.state = $0.tag == minBatteryPercent ? .on : .off }
         sleepItem.isHidden = !armed
@@ -284,6 +313,7 @@ class App: NSObject, NSApplicationDelegate {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         dailyUpdatesItem.state = dailyUpdates ? .on : .off
         updateItem.isHidden = latestVersion == nil
+        alertsSeparator.isHidden = watchdogItem.isHidden && updateItem.isHidden
         updateItem.title = updating ? "Installing Decaffeinate \(latestVersion ?? "")…" : "Install Decaffeinate \(latestVersion ?? "")"
         updateItem.isEnabled = !updating
     }
