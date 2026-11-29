@@ -39,6 +39,8 @@ class App: NSObject, NSApplicationDelegate {
     let updateItem = NSMenuItem(title: "", action: #selector(installLatest), keyEquivalent: "")
     let dailyUpdatesItem = NSMenuItem(title: "Check for updates daily", action: #selector(flipDailyUpdates), keyEquivalent: "")
     let checkUpdatesItem = NSMenuItem(title: "Check for updates…", action: #selector(checkUpdatesNow), keyEquivalent: "")
+    // Keeps an alert from reading as part of Sleep now; hidden while there is no alert.
+    let alertsSeparator = NSMenuItem.separator()
     var dailyUpdates: Bool { UserDefaults.standard.bool(forKey: "dailyUpdates") } // opt-in: off means no network requests
     var latestVersion: String? // set when a check found a newer release
     var updating = false // downloading it
@@ -71,15 +73,19 @@ class App: NSObject, NSApplicationDelegate {
         uninstallItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
         virtualDisplayItem.toolTip = "For agents that work from screenshots: Decaffeinate adds a virtual display so they " +
             "see a screen. Whoever opens the lid gets an unlocked Mac."
-        // What changes the stay-awake, alerts about it or is chosen per task stays on the first level; set-and-forget
-        // options go one level down. Not locking is per task, and its checkmark should be in sight while it's on.
+        // The first level holds alerts and the one action, Sleep now; every option lives in Settings: first what
+        // happens while the lid is closed, then how the app behaves, then the one-off actions.
         let settings = NSMenu()
-        [lowPowerItem, cutoffItem, loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
+        [virtualDisplayItem, lowPowerItem, cutoffItem].forEach { $0.target = self; settings.addItem($0) }
+        settings.addItem(.separator())
+        [loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
         settings.addItem(.separator())
         [checkUpdatesItem, uninstallItem].forEach { $0.target = self; settings.addItem($0) }
         let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         settingsItem.submenu = settings
-        [watchdogItem, updateItem, noLidItem, sleepItem, virtualDisplayItem].forEach { $0.target = self; menu.addItem($0) }
+        [watchdogItem, updateItem].forEach { $0.target = self; menu.addItem($0) }
+        menu.addItem(alertsSeparator)
+        [noLidItem, sleepItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q"))
@@ -257,6 +263,7 @@ class App: NSObject, NSApplicationDelegate {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         dailyUpdatesItem.state = dailyUpdates ? .on : .off
         updateItem.isHidden = latestVersion == nil
+        alertsSeparator.isHidden = watchdogItem.isHidden && updateItem.isHidden
         updateItem.title = updating ? "Installing Decaffeinate \(latestVersion ?? "")…" : "Install Decaffeinate \(latestVersion ?? "")"
         updateItem.isEnabled = !updating
     }
