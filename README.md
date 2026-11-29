@@ -19,6 +19,31 @@ An agent that works from screenshots (computer use) sees nothing once the lid cl
 
 It costs battery: on a MacBook Air on battery with the lid closed, the whole Mac drew 0.45 W with the option off and about 2.6 W with it on (`measure.sh`, 15 minutes each), so a closed Mac lasts hours instead of days. The cost is keeping a display awake, not the virtual display itself: the same display-sleep assertion with no virtual display at all drew the same, and halving the refresh rate changed nothing measurable.
 
+### Sleep when the work is done
+
+An agent that finishes at 1 a.m. keeps the Mac awake until morning, or until a cutoff. Decaffeinate can let it sleep as soon as the work is done, if the work says so. Each job opens with `open -g "decaffeinate://start?id=<id>"` and closes with `open -g "decaffeinate://done?id=<id>"`. When the last open job is done while the lid is closed and no external display is in use, the Mac sleeps. With the lid open nothing happens, so the same hook can run while you sit at the Mac.
+
+Each caller opens and closes its own job: two agents with their own ids keep the Mac awake until both are done, and a done for an id that isn't open does nothing. These URLs can make the Mac sleep sooner, never keep it awake longer. While jobs are open the menu shows how many; quitting Decaffeinate forgets them. If Decaffeinate isn't running, `open` starts it.
+
+For a build or a script, close the job whether the command succeeds or not:
+
+```sh
+open -g "decaffeinate://start?id=build"; make; open -g "decaffeinate://done?id=build"
+```
+
+For Claude Code, add these hooks to `~/.claude/settings.json` (every project) or to a project's `.claude/settings.json`. Each session is a job named after its `session_id`. A turn that leaves background tasks or a scheduled loop running doesn't close it. `StopFailure` covers a turn ended by an API error, `SessionEnd` a session you leave after interrupting a turn. They need `jq`, which macOS 15 and later include (`brew install jq` on older versions).
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "open -g \"decaffeinate://start?id=$(jq -r .session_id)\"" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "id=$(jq -r 'select((.background_tasks // []) == [] and (.session_crons // []) == []) | .session_id'); [ -z \"$id\" ] || open -g \"decaffeinate://done?id=$id\"" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "open -g \"decaffeinate://done?id=$(jq -r .session_id)\"" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "open -g \"decaffeinate://done?id=$(jq -r .session_id)\"" }] }]
+  }
+}
+```
+
 It makes no network requests unless you ask for an update check: **Check for updates…** checks once, **Check for updates daily** (off by default) checks once a day. Each is one anonymous request for this repository's latest GitHub release; nothing about your Mac is sent. A newer version appears at the top of the menu as **Install Decaffeinate x.y.z**: one click downloads it from the GitHub release, replaces the app in place and reopens it, with no trip through System Settings. Decaffeinate never downloads or installs anything unless you click. If it can't replace itself (it runs from the dmg, or you can't write to its folder), it offers the release page instead.
 
 | | Measured upstream¹ |

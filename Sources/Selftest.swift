@@ -74,6 +74,36 @@ func selftest() -> Never {
     precondition(!isArmed(sessionActive: false, hasLid: true, sentToSleep: false)) // fast user switch
     precondition(!isArmed(sessionActive: true, hasLid: false, sentToSleep: false)) // Mac mini, iMac
     precondition(!isArmed(sessionActive: true, hasLid: true, sentToSleep: true)) // a cutoff or Sleep now
+    // isHoldingClosed: only an armed Mac with the lid shut and no external display. That's when a cutoff or the
+    // last job done may send it to sleep: never with the lid open (someone is using it) or at a desk.
+    precondition(isHoldingClosed(armed: true, closed: true, desk: false))
+    precondition(!isHoldingClosed(armed: true, closed: false, desk: false)) // lid open
+    precondition(!isHoldingClosed(armed: true, closed: true, desk: true)) // lid closed on an external display
+    precondition(!isHoldingClosed(armed: false, closed: true, desk: false)) // no lid, another user, already sent to sleep
+    // Jobs (decaffeinate://start and done): the caller opens and closes its own job, and only closing the last open
+    // one says the Mac may sleep. Anything else changes nothing, so a stray done can't put it to sleep.
+    func job(_ s: String, _ open: Set<String>) -> (jobs: Set<String>, lastDone: Bool) { afterJobURL(URL(string: s)!, jobs: open) }
+    precondition(job("decaffeinate://start?id=a", []) == (["a"], false))
+    precondition(job("decaffeinate://start?id=a", ["a"]) == (["a"], false)) // a hook sends start on every prompt
+    precondition(job("decaffeinate://start?id=b", ["a"]) == (["a", "b"], false))
+    precondition(job("decaffeinate://done?id=a", ["a"]) == ([], true))
+    precondition(job("decaffeinate://done?id=a", ["a", "b"]) == (["b"], false)) // the other agent is still working
+    precondition(job("decaffeinate://done?id=a", []) == ([], false)) // nothing open: a done does nothing
+    precondition(job("decaffeinate://done?id=c", ["a"]) == (["a"], false)) // not this caller's job
+    precondition(job("decaffeinate://done?id=A", ["a"]) == (["a"], false)) // ids are case-sensitive
+    precondition(job("Decaffeinate://DONE?id=a", ["a"]) == ([], true)) // scheme and host aren't
+    precondition(job("decaffeinate://start?id=a%20b", []) == (["a b"], false) && job("decaffeinate://done?id=a%20b", ["a b"]) == ([], true))
+    precondition(job("decaffeinate://start?id=a&id=b", []) == (["a"], false)) // the first id counts
+    let session = "0f6c5a2e-8d1b-4c3a-9e7f-2b4d6a8c0e1f" // a Claude Code session_id goes in as is
+    precondition(job("decaffeinate://start?id=\(session)", []) == ([session], false))
+    for bad in ["decaffeinate://done", "decaffeinate://done?id=", "decaffeinate://done?session=a", "decaffeinate://stop?id=a",
+                "decaffeinate:done?id=a", "https://done?id=a", "pilotlight://done?id=a"] {
+        precondition(job(bad, ["a"]) == (["a"], false), "\(bad) changed the open jobs")
+    }
+    precondition(jobsTitle(1) == "Sleep when jobs are done: 1 running" && jobsTitle(3) == "Sleep when jobs are done: 3 running")
+    // The URLs reach the app only if the bundle's Info.plist (written by build.sh) claims the scheme.
+    let schemes = (Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]])?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+    precondition(schemes == [jobURLScheme], "Info.plist doesn't claim the \(jobURLScheme):// scheme")
     // sudoersRule: one line, only whitelisted pmset commands, no wildcard.
     let bobRule = sudoersRule(user: "bob")
     precondition(bobRule.hasPrefix("bob ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, ") && bobRule.hasSuffix("\n"))

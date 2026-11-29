@@ -32,6 +32,8 @@ class App: NSObject, NSApplicationDelegate {
     let cutoffItem = NSMenuItem(title: "Sleep when battery below", action: nil, keyEquivalent: "")
     // While armed, disablesleep 1 makes Apple menu › Sleep do nothing.
     let sleepItem = NSMenuItem(title: "Sleep now", action: #selector(sleepNow), keyEquivalent: "")
+    // Shown while jobs are open (Jobs.swift); no action, it only says what the next done can do.
+    let jobsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     // Off by default. The title names the consequence; the virtual display that causes it is in the tooltip.
     let virtualDisplayItem = NSMenuItem(title: "Don't lock while lid is closed", action: #selector(flipVirtualDisplay), keyEquivalent: "")
     let loginItem = NSMenuItem(title: "Launch at login", action: #selector(flipLogin), keyEquivalent: "")
@@ -50,9 +52,13 @@ class App: NSObject, NSApplicationDelegate {
     var deskMode = false // lid closed with an external display in use
     var heldClosed = false // mirrors heldClosedKey, so syncHold() writes it only on a change
     var installing = false
+    var jobs = Set<String>() // open jobs, by the id their caller gave (Jobs.swift)
 
     var armed: Bool {
         isArmed(sessionActive: sessionActive, hasLid: hasLid, sentToSleep: sentToSleep)
+    }
+    var holdingClosed: Bool {
+        isHoldingClosed(armed: armed, closed: wasClosed, desk: deskMode)
     }
     let powerKey = powerModeSettings()?.key
 
@@ -71,6 +77,9 @@ class App: NSObject, NSApplicationDelegate {
         uninstallItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
         virtualDisplayItem.toolTip = "For agents that work from screenshots: Decaffeinate adds a virtual display so they " +
             "see a screen. Whoever opens the lid gets an unlocked Mac."
+        jobsItem.toolTip = "Agents and scripts open a job with decaffeinate://start?id=… and close it with " +
+            "decaffeinate://done?id=…. With the lid closed, the Mac sleeps when the last one is done. " +
+            "Quit Decaffeinate to forget them."
         // What changes the stay-awake, alerts about it or is chosen per task stays on the first level; set-and-forget
         // options go one level down. Not locking is per task, and its checkmark should be in sight while it's on.
         let settings = NSMenu()
@@ -79,7 +88,7 @@ class App: NSObject, NSApplicationDelegate {
         [checkUpdatesItem, uninstallItem].forEach { $0.target = self; settings.addItem($0) }
         let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         settingsItem.submenu = settings
-        [watchdogItem, updateItem, noLidItem, sleepItem, virtualDisplayItem].forEach { $0.target = self; menu.addItem($0) }
+        [watchdogItem, updateItem, noLidItem, jobsItem, sleepItem, virtualDisplayItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q"))
@@ -161,9 +170,25 @@ class App: NSObject, NSApplicationDelegate {
 
     @objc func sleepNow() { sendToSleep() }
 
+    // decaffeinate://start and done (Jobs.swift). Can arrive before applicationDidFinishLaunching when a URL
+    // launches the app; nothing is open yet then, so a done does nothing and a start only records the job.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            let after = afterJobURL(url, jobs: jobs)
+            jobs = after.jobs
+            guard after.lastDone else { continue }
+            reevaluate() // the lid may have just opened, with its notification still queued behind this URL
+            if holdingClosed {
+                NSLog("Decaffeinate: sleeping, jobs done")
+                sendToSleep()
+            }
+        }
+        refreshUI()
+    }
+
     // Keeps the watchdog's flag and the virtual display in step with what the Mac is doing.
     func syncHold() {
-        let held = armed && wasClosed && !deskMode
+        let held = holdingClosed
         setVirtualDisplay(held && virtualDisplayOn)
         guard held != heldClosed else { return }
         heldClosed = held
@@ -219,7 +244,7 @@ class App: NSObject, NSApplicationDelegate {
             wasClosed = closed
             deskMode = desk
             if !closed || desk { sentToSleep = false } // see sendToSleep()
-            if armed && closed && !desk {
+            if holdingClosed {
                 if lowPower { lowPowerOn() }
                 if !virtualDisplayOn { run("/usr/bin/pmset", ["displaysleepnow"]) } // syncHold() below puts it up instead
             } else if armed {
@@ -232,7 +257,7 @@ class App: NSObject, NSApplicationDelegate {
         }
         // Safety cutoff: lid closed and too hot or battery low → let it sleep. Not in a desk setup,
         // where someone is using the Mac on an external display.
-        if armed && closed && !desk, let why = bailReason(ProcessInfo.processInfo.thermalState, batteryPercent()) {
+        if holdingClosed, let why = bailReason(ProcessInfo.processInfo.thermalState, batteryPercent()) {
             NSLog("Decaffeinate: sleeping, \(why)")
             sendToSleep()
         }
@@ -253,6 +278,8 @@ class App: NSObject, NSApplicationDelegate {
         cutoffItem.title = "Sleep when battery below: \(cutoffTitle(minBatteryPercent))"
         cutoffItem.submenu?.items.forEach { $0.state = $0.tag == minBatteryPercent ? .on : .off }
         sleepItem.isHidden = !armed
+        jobsItem.isHidden = jobs.isEmpty || !hasLid
+        jobsItem.title = jobsTitle(jobs.count)
         watchdogItem.isHidden = !watchdogNeedsAttention(hasLid: hasLid, status: watchdog.status)
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         dailyUpdatesItem.state = dailyUpdates ? .on : .off

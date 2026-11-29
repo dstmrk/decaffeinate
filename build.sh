@@ -36,6 +36,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSUIElement</key><true/>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>$MIN</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>io.github.dstmrk.decaffeinate</string>
+    <key>CFBundleURLSchemes</key><array><string>decaffeinate</string></array>
+  </dict></array>
 </dict></plist>
 EOF
 codesign -fs - "$APP"

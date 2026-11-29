@@ -32,6 +32,8 @@ download that a click on Install starts.
   - `Helper.swift` — sudoers rule and its install script, `pmsetCmds`,
     the watchdog
   - `Updates.swift` — the opt-in update check and the one-click install
+  - `Jobs.swift` — `decaffeinate://start` and `done`: jobs outside the
+    app that let a closed Mac sleep when the last one is done
   - `App.swift` — menu bar glyphs and the `App` delegate (menu, lid
     state machine, alerts)
   - `Selftest.swift` — every `precondition`, run by `--selftest`
@@ -134,8 +136,8 @@ watchdog, `cmp` of the bundled `LICENSE`. If you couldn't compile,
 
 On Linux, with the Swift toolchain from swift.org unpacked in the
 scratchpad: `swiftc -parse Sources/*.swift` catches syntax errors, and
-a file that imports only Foundation (`Updates.swift`) compiles and runs
-with its preconditions pasted in. Neither replaces CI.
+a file that imports only Foundation (`Updates.swift`, `Jobs.swift`)
+compiles and runs with its preconditions pasted in. Neither replaces CI.
 
 On a Mac:
 
