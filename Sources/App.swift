@@ -36,6 +36,12 @@ let glyphs: [String: NSImage] = Dictionary(uniqueKeysWithValues: glyphSVG.map { 
 // desk setup, where it does nothing yet: unplug the external display with the lid shut and the Mac stays unlocked.
 func glyphName(armed: Bool, noLock: Bool) -> String { !armed ? "disabled" : noLock ? "unlocked" : "active" }
 
+// The lid-closed options Settings shows: each only where it can act. Without a lid nothing is ever checked or armed.
+func lidOptionsShown(hasLid: Bool, lowPowerMode: Bool, virtualDisplayClasses: Bool)
+    -> (virtualDisplay: Bool, lowPower: Bool, cutoff: Bool) {
+    (hasLid && virtualDisplayClasses, hasLid && lowPowerMode, hasLid)
+}
+
 class App: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     // Shown only on a Mac without a lid. There is no on/off item: running is on, Quit is off.
@@ -54,6 +60,7 @@ class App: NSObject, NSApplicationDelegate {
     let checkUpdatesItem = NSMenuItem(title: "Check for updates…", action: #selector(checkUpdatesNow), keyEquivalent: "")
     // Keeps an alert from reading as part of Sleep now; hidden while there is no alert.
     let alertsSeparator = NSMenuItem.separator()
+    let lidSeparator = NSMenuItem.separator() // ends the lid-closed group in Settings; hidden with the group
     var dailyUpdates: Bool { UserDefaults.standard.bool(forKey: "dailyUpdates") } // opt-in: off means no network requests
     var latestVersion: String? // set when a check found a newer release
     var updating = false // downloading it
@@ -90,7 +97,7 @@ class App: NSObject, NSApplicationDelegate {
         // happens while the lid is closed, then how the app behaves, then the one-off actions.
         let settings = NSMenu()
         [virtualDisplayItem, lowPowerItem, cutoffItem].forEach { $0.target = self; settings.addItem($0) }
-        settings.addItem(.separator())
+        settings.addItem(lidSeparator)
         [loginItem, dailyUpdatesItem].forEach { $0.target = self; settings.addItem($0) }
         settings.addItem(.separator())
         [checkUpdatesItem, uninstallItem].forEach { $0.target = self; settings.addItem($0) }
@@ -259,7 +266,11 @@ class App: NSObject, NSApplicationDelegate {
 
     func refreshUI() {
         noLidItem.isHidden = hasLid
-        lowPowerItem.isHidden = powerKey == nil || !hasLid
+        let lidShown = lidOptionsShown(hasLid: hasLid, lowPowerMode: powerKey != nil, virtualDisplayClasses: virtualDisplayClassesFound)
+        virtualDisplayItem.isHidden = !lidShown.virtualDisplay
+        lowPowerItem.isHidden = !lidShown.lowPower
+        cutoffItem.isHidden = !lidShown.cutoff
+        lidSeparator.isHidden = !(lidShown.virtualDisplay || lidShown.lowPower || lidShown.cutoff)
         item.button?.image = glyphs[glyphName(armed: armed, noLock: virtualDisplayOn)]
         item.button?.setAccessibilityLabel(!armed ? "Decaffeinate: off" : virtualDisplayOn ? "Decaffeinate: on, no lock" : "Decaffeinate: on")
         item.button?.toolTip = !armed ? "Lid close: sleep"
@@ -268,7 +279,6 @@ class App: NSObject, NSApplicationDelegate {
             : "Lid close: stay awake, low power, screen off"
         lowPowerItem.state = lowPower ? .on : .off
         virtualDisplayItem.state = virtualDisplayOn ? .on : .off
-        virtualDisplayItem.isHidden = !hasLid || !virtualDisplayClassesFound
         cutoffItem.title = "Sleep when battery below: \(cutoffTitle(minBatteryPercent))"
         cutoffItem.submenu?.items.forEach { $0.state = $0.tag == minBatteryPercent ? .on : .off }
         sleepItem.isHidden = !armed
