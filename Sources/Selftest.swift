@@ -101,6 +101,25 @@ func selftest() -> Never {
         precondition(job(bad, ["a"]) == (["a"], false), "\(bad) changed the open jobs")
     }
     precondition(jobsTitle(1) == "Sleep when jobs are done: 1 running" && jobsTitle(3) == "Sleep when jobs are done: 3 running")
+    // The line left after Decaffeinate put a closed Mac to sleep on its own: when, and the reason the cutoff or the
+    // jobs gave, as they log it.
+    precondition(sleptTitle("too hot", when: "03:12") == "Slept at 03:12: too hot")
+    precondition(sleptTitle(bailReason(.nominal, 19, min: 20)!, when: "03:12") == "Slept at 03:12: battery 19%")
+    precondition(sleptTitle("jobs done", when: "28/11/2026, 23:59") == "Slept at 28/11/2026, 23:59: jobs done")
+    // The time alone on the same day; the date too from the next day on, so an old line can't pass for a recent one.
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = TimeZone(identifier: "UTC")!
+    let at0312 = Date(timeIntervalSince1970: 1_795_921_920) // 2026-11-29 03:12 UTC
+    let at0730 = Date(timeIntervalSince1970: 1_795_937_400) // 07:30 the same morning
+    let at2359 = Date(timeIntervalSince1970: 1_795_910_340) // 23:59 the night before
+    let at0001 = Date(timeIntervalSince1970: 1_795_910_460) // 00:01, two minutes later
+    precondition(!sleptShowsDay(at: at0312, now: at0730, calendar: utc) && !sleptShowsDay(at: at0312, now: at0312, calendar: utc))
+    precondition(sleptShowsDay(at: at2359, now: at0001, calendar: utc)) // past midnight, even two minutes later
+    precondition(sleptShowsDay(at: at0312, now: at0312 + 24 * 60 * 60, calendar: utc))
+    precondition(!sleptShowsDay(at: at0730, now: at0312, calendar: utc)) // clock set back, same day
+    var plus2 = utc
+    plus2.timeZone = TimeZone(secondsFromGMT: 2 * 60 * 60)!
+    precondition(!sleptShowsDay(at: at2359, now: at0001, calendar: plus2)) // 01:59 and 02:01 there: the user's day counts
     // The URLs reach the app only if the bundle's Info.plist (written by build.sh) claims the scheme.
     let schemes = (Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]])?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
     precondition(schemes == [jobURLScheme], "Info.plist doesn't claim the \(jobURLScheme):// scheme")
