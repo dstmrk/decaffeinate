@@ -48,10 +48,10 @@ func selftest() -> Never {
     // The virtual display itself, on any Mac whose macOS has the private classes (CI included, lid or not):
     // it must come up at that size and refresh rate, read back as ours, never count as external, and leave nothing
     // behind. A refusal fails too: with the classes present, it would mean the app's option does nothing.
-    precondition(virtualDisplay == nil && displayAssertion == nil)
+    precondition(virtualDisplay == nil)
     if virtualDisplayClassesFound {
         setVirtualDisplay(true)
-        if let id = virtualDisplay?.displayID {
+        if let id = virtualDisplay?.display.displayID {
             for _ in 0..<20 where CGDisplayIsOnline(id) == 0 { RunLoop.main.run(until: Date() + 0.1) }
             let read = DisplayIdentity(vendor: CGDisplayVendorNumber(id), product: CGDisplayModelNumber(id), serial: CGDisplaySerialNumber(id))
             precondition(read == virtualDisplayIdentity, "virtual display reads back as \(read)")
@@ -59,14 +59,15 @@ func selftest() -> Never {
             precondition(CGDisplayPixelsWide(id) == virtualDisplayWidth && CGDisplayPixelsHigh(id) == virtualDisplayHeight)
             let rate = CGDisplayCopyDisplayMode(id)?.refreshRate
             precondition(rate == virtualDisplayRefreshRate, "virtual display runs at \(rate.map { "\($0)" } ?? "no mode") Hz")
-            precondition(displayAssertion != nil, "no display sleep assertion")
+            precondition(virtualDisplay?.assertion != 0, "no display sleep assertion") // the type allows no display without one
+            let assertion = virtualDisplay?.assertion
             setVirtualDisplay(true) // idempotent: a second call while shown creates nothing
-            precondition(virtualDisplay?.displayID == id)
+            precondition(virtualDisplay?.display.displayID == id && virtualDisplay?.assertion == assertion)
         } else {
             preconditionFailure("macOS refused the virtual display")
         }
         setVirtualDisplay(false)
-        precondition(virtualDisplay == nil && displayAssertion == nil)
+        precondition(virtualDisplay == nil)
     }
     // isArmed: any one of these ends the stay-awake, so each must flip the result on its own.
     // A locked screen is not an input: the Mac keeps working behind the lock screen.
