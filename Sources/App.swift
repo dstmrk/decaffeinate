@@ -36,13 +36,20 @@ let glyphs: [String: NSImage] = Dictionary(uniqueKeysWithValues: glyphSVG.map { 
 // desk setup, where it does nothing yet: unplug the external display with the lid shut and the Mac stays unlocked.
 func glyphName(armed: Bool, noLock: Bool) -> String { !armed ? "disabled" : noLock ? "unlocked" : "active" }
 
+// The first-level line after Decaffeinate put a closed Mac to sleep on its own (a cutoff, the last job done), kept
+// until it next holds one awake: why the agent you left stopped. `when` is the time, the date too on a later day.
+func sleptTitle(_ why: String, when: String) -> String { "Slept at \(when): \(why)" }
+
+// From the next day on, the line shows the date too, so an old line can't pass for a recent one.
+func sleptShowsDay(at: Date, now: Date, calendar: Calendar = .current) -> Bool { !calendar.isDate(at, inSameDayAs: now) }
+
 // The lid-closed options Settings shows: each only where it can act. Without a lid nothing is ever checked or armed.
 func lidOptionsShown(hasLid: Bool, lowPowerMode: Bool, virtualDisplayClasses: Bool)
     -> (virtualDisplay: Bool, lowPower: Bool, cutoff: Bool) {
     (hasLid && virtualDisplayClasses, hasLid && lowPowerMode, hasLid)
 }
 
-class App: NSObject, NSApplicationDelegate {
+class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     // Shown only on a Mac without a lid. There is no on/off item: running is on, Quit is off.
     let noLidItem = NSMenuItem(title: "This Mac has no lid, nothing to do", action: nil, keyEquivalent: "")
@@ -51,6 +58,8 @@ class App: NSObject, NSApplicationDelegate {
     let cutoffItem = NSMenuItem(title: "Sleep when battery below", action: nil, keyEquivalent: "")
     // While armed, disablesleep 1 makes Apple menu › Sleep do nothing.
     let sleepItem = NSMenuItem(title: "Sleep now", action: #selector(sleepNow), keyEquivalent: "")
+    // Shown after a sleep Decaffeinate decided on its own (sleptTitle); no action, like the jobs line below it.
+    let sleptItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     // Shown while jobs are open (Jobs.swift); no action, it only says what the next done can do.
     let jobsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     // Off by default. The title names the consequence; the virtual display that causes it is in the tooltip.
@@ -75,6 +84,7 @@ class App: NSObject, NSApplicationDelegate {
     var heldClosed = false // mirrors heldClosedKey, so syncHold() writes it only on a change
     var installing = false
     var jobs = Set<String>() // open jobs, by the id their caller gave (Jobs.swift)
+    var slept: (why: String, at: Date)? // the last sleep Decaffeinate decided on its own, until the next hold starts
 
     var armed: Bool {
         isArmed(sessionActive: sessionActive, hasLid: hasLid, sentToSleep: sentToSleep)
@@ -99,6 +109,8 @@ class App: NSObject, NSApplicationDelegate {
         uninstallItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
         virtualDisplayItem.toolTip = "For agents that work from screenshots: Decaffeinate adds a virtual display so they " +
             "see a screen. Whoever opens the lid gets an unlocked Mac."
+        sleptItem.toolTip = "Why Decaffeinate last put the closed Mac to sleep on its own. Cleared the next time " +
+            "it keeps the Mac awake with the lid closed."
         jobsItem.toolTip = "Agents and scripts open a job with decaffeinate://start?id=… and close it with " +
             "decaffeinate://done?id=…. With the lid closed, the Mac sleeps when the last one is done. " +
             "Quit Decaffeinate to forget them."
@@ -114,10 +126,11 @@ class App: NSObject, NSApplicationDelegate {
         settingsItem.submenu = settings
         [watchdogItem, updateItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(alertsSeparator)
-        [noLidItem, jobsItem, sleepItem].forEach { $0.target = self; menu.addItem($0) }
+        [noLidItem, sleptItem, jobsItem, sleepItem].forEach { $0.target = self; menu.addItem($0) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q"))
+        menu.delegate = self
         item.menu = menu
 
         let ws = NSWorkspace.shared.notificationCenter
@@ -187,9 +200,14 @@ class App: NSObject, NSApplicationDelegate {
         refreshUI()
     }
 
-    // Safety cutoffs and Sleep now. Stays asleep until the Mac is out of a bag again: a wake with the lid
-    // still shut and no external display (a key press, the power button) only sleeps it again.
-    func sendToSleep() {
+    // Safety cutoffs, the last job done and Sleep now. Stays asleep until the Mac is out of a bag again: a wake with
+    // the lid still shut and no external display (a key press, the power button) only sleeps it again.
+    // `why` names a sleep Decaffeinate decided on its own, for the log and the menu; Sleep now has none.
+    func sendToSleep(_ why: String? = nil) {
+        if let why {
+            NSLog("Decaffeinate: sleeping, \(why)")
+            slept = (why, Date())
+        }
         sentToSleep = true
         apply()
     }
@@ -204,10 +222,7 @@ class App: NSObject, NSApplicationDelegate {
             jobs = after.jobs
             guard after.lastDone else { continue }
             reevaluate() // the lid may have just opened, with its notification still queued behind this URL
-            if holdingClosed {
-                NSLog("Decaffeinate: sleeping, jobs done")
-                sendToSleep()
-            }
+            if holdingClosed { sendToSleep("jobs done") }
         }
         refreshUI()
     }
@@ -271,6 +286,7 @@ class App: NSObject, NSApplicationDelegate {
             deskMode = desk
             if !closed || desk { sentToSleep = false } // see sendToSleep()
             if holdingClosed {
+                slept = nil // a new hold: how the last one ended is no longer news
                 if lowPower { lowPowerOn() }
                 if !virtualDisplayOn { run("/usr/bin/pmset", ["displaysleepnow"]) } // syncHold() below puts it up instead
             } else if armed {
@@ -283,11 +299,11 @@ class App: NSObject, NSApplicationDelegate {
         }
         // Safety cutoff: lid closed and too hot or battery low → let it sleep. Not in a desk setup,
         // where someone is using the Mac on an external display.
-        if holdingClosed, let why = bailReason(ProcessInfo.processInfo.thermalState, batteryPercent()) {
-            NSLog("Decaffeinate: sleeping, \(why)")
-            sendToSleep()
-        }
+        if holdingClosed, let why = bailReason(ProcessInfo.processInfo.thermalState, batteryPercent()) { sendToSleep(why) }
     }
+
+    // The slept line names its day only once a day has passed: work it out when someone looks.
+    func menuWillOpen(_ menu: NSMenu) { refreshUI() }
 
     func refreshUI() {
         noLidItem.isHidden = hasLid
@@ -307,6 +323,11 @@ class App: NSObject, NSApplicationDelegate {
         cutoffItem.title = "Sleep when battery below: \(cutoffTitle(minBatteryPercent))"
         cutoffItem.submenu?.items.forEach { $0.state = $0.tag == minBatteryPercent ? .on : .off }
         sleepItem.isHidden = !armed
+        sleptItem.isHidden = slept == nil
+        if let slept {
+            let date: DateFormatter.Style = sleptShowsDay(at: slept.at, now: Date()) ? .short : .none
+            sleptItem.title = sleptTitle(slept.why, when: DateFormatter.localizedString(from: slept.at, dateStyle: date, timeStyle: .short))
+        }
         jobsItem.isHidden = jobs.isEmpty || !hasLid
         jobsItem.title = jobsTitle(jobs.count)
         watchdogItem.isHidden = !watchdogNeedsAttention(hasLid: hasLid, status: watchdog.status)
