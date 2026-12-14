@@ -59,15 +59,33 @@ func isOfferedUpdate(_ info: [String: Any]?, version: String) -> Bool {
     info?["CFBundleIdentifier"] as? String == updateBundleID && info?["CFBundleShortVersionString"] as? String == version
 }
 
+// Whole percent of a download, rounded down; nil while the size is unknown (no Content-Length).
+func downloadPercent(_ received: Int64, of total: Int64) -> Int? {
+    guard total > 0 else { return nil }
+    return Int(Double(min(max(received, 0), total)) * 100 / Double(total)) // multiply first: 0.29 * 100 is 28.99…
+}
+
+// The update item while it downloads; with no known size, just the version.
+func downloadTitle(_ version: String, percent: Int?) -> String {
+    "Downloading Decaffeinate \(version)…" + (percent.map { " \($0)%" } ?? "")
+}
+
 // Downloads the offered release and unpacks it on the same volume as `app`, so the swap is a rename. The new app's
-// URL, or nil on any failure.
-func downloadUpdate(_ version: String, beside app: URL, _ done: @escaping (URL?) -> Void) {
+// URL, or nil on any failure. `progress` gets the percent on the main queue as bytes arrive, many times per percent.
+func downloadUpdate(_ version: String, beside app: URL, progress: @escaping (Int?) -> Void, _ done: @escaping (URL?) -> Void) {
     var req = URLRequest(url: updateZipURL(version), timeoutInterval: 60)
     req.setValue("Decaffeinate/\(appVersion)", forHTTPHeaderField: "User-Agent")
-    URLSession.shared.downloadTask(with: req) { zip, resp, _ in
+    var observation: NSKeyValueObservation?
+    let task = URLSession.shared.downloadTask(with: req) { zip, resp, _ in
+        observation?.invalidate()
         let new = (resp as? HTTPURLResponse)?.statusCode == 200 ? zip.flatMap { unpackUpdate($0, version, beside: app) } : nil
         DispatchQueue.main.async { done(new) }
-    }.resume()
+    }
+    observation = task.progress.observe(\.fractionCompleted) { p, _ in
+        let pct = downloadPercent(p.completedUnitCount, of: p.totalUnitCount)
+        DispatchQueue.main.async { progress(pct) }
+    }
+    task.resume()
 }
 
 // The app's own download carries no quarantine flag and ditto --noqtn adds none, so Gatekeeper doesn't stop the

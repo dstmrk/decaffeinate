@@ -36,6 +36,31 @@ let glyphs: [String: NSImage] = Dictionary(uniqueKeysWithValues: glyphSVG.map { 
 // desk setup, where it does nothing yet: unplug the external display with the lid shut and the Mac stays unlocked.
 func glyphName(armed: Bool, noLock: Bool) -> String { !armed ? "disabled" : noLock ? "unlocked" : "active" }
 
+// The update item's icon while it downloads: a ring that fills clockwise from the top, the size of an SF Symbol in a
+// menu. A template, so it follows the menu's appearance and dims with the disabled item.
+func progressRing(_ percent: Int) -> NSImage {
+    let ring = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
+        let center = NSPoint(x: r.midX, y: r.midY), radius = r.width / 2 - 1.5
+        let track = NSBezierPath()
+        track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+        track.lineWidth = 1.5
+        NSColor.black.withAlphaComponent(0.3).setStroke()
+        track.stroke()
+        if percent > 0 { // at 0% only the track
+            let done = NSBezierPath()
+            done.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                           endAngle: 90 - 3.6 * CGFloat(min(percent, 100)), clockwise: true)
+            done.lineWidth = 1.5
+            done.lineCapStyle = .round
+            NSColor.black.setStroke()
+            done.stroke()
+        }
+        return true
+    }
+    ring.isTemplate = true
+    return ring
+}
+
 // The first-level line after Decaffeinate put a closed Mac to sleep on its own (a cutoff, the last job done), kept
 // until it next holds one awake: why the agent you left stopped. `when` is the time, the date too on a later day.
 func sleptTitle(_ why: String, when: String) -> String { "Slept at \(when): \(why)" }
@@ -75,6 +100,8 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var dailyUpdates: Bool { UserDefaults.standard.bool(forKey: "dailyUpdates") } // opt-in: off means no network requests
     var latestVersion: String? // set when a check found a newer release
     var updating = false // downloading it
+    var downloadProgress: Int? // whole percent of that download, nil while its size is unknown
+    let downloadIcon = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
     var lowPower: Bool { UserDefaults.standard.object(forKey: "lowPower") as? Bool ?? true }
     var sessionActive = true
     var virtualDisplayOn: Bool { UserDefaults.standard.bool(forKey: "virtualDisplay") && virtualDisplayClassesFound }
@@ -104,7 +131,6 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cutoffs.addItem(i)
         }
         cutoffItem.submenu = cutoffs
-        updateItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
         uninstallItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
         virtualDisplayItem.toolTip = "For agents that work from screenshots: Decaffeinate adds a virtual display so they " +
             "see a screen. Whoever opens the lid gets an unlocked Mac."
@@ -337,7 +363,14 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dailyUpdatesItem.state = dailyUpdates ? .on : .off
         updateItem.isHidden = latestVersion == nil
         alertsSeparator.isHidden = watchdogItem.isHidden && updateItem.isHidden
-        updateItem.title = updating ? "Installing Decaffeinate \(latestVersion ?? "")…" : "Install Decaffeinate \(latestVersion ?? "")"
+        refreshUpdateItem()
+    }
+
+    // Also on its own while downloading, once per percent: an open menu redraws the item as it changes.
+    func refreshUpdateItem() {
+        let v = latestVersion ?? ""
+        updateItem.title = updating ? downloadTitle(v, percent: downloadProgress) : "Install Decaffeinate \(v)"
+        updateItem.image = updating ? downloadProgress.map(progressRing) ?? downloadIcon : downloadIcon
         updateItem.isEnabled = !updating
     }
 
@@ -390,9 +423,14 @@ class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updating = true
         refreshUI()
         let app = Bundle.main.bundleURL
-        downloadUpdate(v, beside: app) { [weak self] new in
+        downloadUpdate(v, beside: app, progress: { [weak self] pct in
+            guard let self, self.updating, pct != self.downloadProgress else { return }
+            self.downloadProgress = pct
+            self.refreshUpdateItem()
+        }) { [weak self] new in
             guard let self else { return }
             self.updating = false
+            self.downloadProgress = nil
             self.refreshUI()
             defer { if let new { try? FileManager.default.removeItem(at: new.deletingLastPathComponent()) } }
             if lidClosed() == true { return }
