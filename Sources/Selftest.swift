@@ -199,6 +199,15 @@ func selftest() -> Never {
     precondition(!isOfferedUpdate(["CFBundleIdentifier": "nz.sudolabs.pilotlight", "CFBundleShortVersionString": "1.2.0"], version: "1.2.0"))
     precondition(!isOfferedUpdate(["CFBundleIdentifier": "io.github.dstmrk.decaffeinate", "CFBundleShortVersionString": 1.2], version: "1.2"))
     precondition(!isOfferedUpdate(["CFBundleIdentifier": "io.github.dstmrk.decaffeinate"], version: "1.2.0")) // no version
+    // Download progress in the menu: whole percents, rounded down, so 100% means every byte arrived.
+    precondition(downloadPercent(0, of: 100) == 0 && downloadPercent(42, of: 100) == 42 && downloadPercent(100, of: 100) == 100)
+    precondition(downloadPercent(1, of: 3) == 33 && downloadPercent(999, of: 1000) == 99)
+    precondition((0...100).allSatisfy { downloadPercent(Int64($0), of: 100) == $0 }) // no float drift (29 → 28)
+    precondition(downloadPercent(10, of: -1) == nil && downloadPercent(0, of: 0) == nil) // no Content-Length: no percent
+    precondition(downloadPercent(150, of: 100) == 100 && downloadPercent(-1, of: 100) == 0) // more bytes than announced
+    precondition(downloadPercent(Int64.max, of: Int64.max) == 100) // no overflow
+    precondition(downloadTitle("1.3.0", percent: 42) == "Downloading Decaffeinate 1.3.0… 42%")
+    precondition(downloadTitle("1.3.0", percent: nil) == "Downloading Decaffeinate 1.3.0…")
     // Lid state and lid events both go through this one lookup; if it failed, every Mac would look lid-less.
     precondition(rootDomain != 0, "IOPMrootDomain not found")
     // The menu bar glyph: the padlock only while armed with the option on (#56). virtualDisplayOn already folds in
