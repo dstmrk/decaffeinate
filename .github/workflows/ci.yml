@@ -79,8 +79,18 @@ jobs:
           echo "$refs"
           if grep -v 'weak external' <<< "$refs" | grep -q .; then echo "::error::CGVirtualDisplay referenced without weak linking"; exit 1; fi
       - name: Self-test
+        id: selftest
         timeout-minutes: 2 # a hang (e.g. a blocked pipe in run()) fails fast
         run: '"$HOME/Applications/Decaffeinate.app/Contents/MacOS/Decaffeinate" --selftest'
+      # The release build drops precondition messages (a failure is just "Illegal instruction");
+      # an unoptimized one, run from the same bundle, prints the message, file and line.
+      - name: Name the failed self-test check
+        if: failure() && steps.selftest.outcome == 'failure'
+        timeout-minutes: 5
+        run: |
+          BIN="$HOME/Applications/Decaffeinate.app/Contents/MacOS/Decaffeinate"
+          swiftc -Onone -import-objc-header Sources/CGVirtualDisplay.h Sources/*.swift -o "$BIN"
+          "$BIN" --selftest
       - name: Lint watchdog plist
         run: plutil -lint io.github.dstmrk.decaffeinate.watchdog.plist
       - name: Check bundled LICENSE
