@@ -53,11 +53,15 @@ func selftest() -> Never {
     if virtualDisplayClassesFound {
         setVirtualDisplay(true)
         if let id = virtualDisplay?.display.displayID {
-            for _ in 0..<20 where CGDisplayIsOnline(id) == 0 { RunLoop.main.run(until: Date() + 0.1) }
+            // It may come online before its mode applies, so wait for the size too, up to 2 s.
+            var size: [Int] { [CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id)] }
+            let wanted = [virtualDisplayWidth, virtualDisplayHeight]
+            for _ in 0..<20 where CGDisplayIsOnline(id) == 0 || size != wanted { RunLoop.main.run(until: Date() + 0.1) }
             let read = DisplayIdentity(vendor: CGDisplayVendorNumber(id), product: CGDisplayModelNumber(id), serial: CGDisplaySerialNumber(id))
             precondition(read == virtualDisplayIdentity, "virtual display reads back as \(read)")
             precondition(!countsAsExternal(builtin: CGDisplayIsBuiltin(id) != 0, read))
-            precondition(CGDisplayPixelsWide(id) == virtualDisplayWidth && CGDisplayPixelsHigh(id) == virtualDisplayHeight)
+            precondition(size == wanted, "virtual display is \(size), mode \(String(describing: CGDisplayCopyDisplayMode(id))), " +
+                         "offered \(String(describing: CGDisplayCopyAllDisplayModes(id, nil)))")
             let rate = CGDisplayCopyDisplayMode(id)?.refreshRate
             precondition(rate == virtualDisplayRefreshRate, "virtual display runs at \(rate.map { "\($0)" } ?? "no mode") Hz")
             precondition(virtualDisplay?.assertion != 0, "no display sleep assertion") // the type allows no display without one
